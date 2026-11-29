@@ -2,11 +2,13 @@
 #define SH_BUILTINS_H
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <stdbool.h>
+#include <stdlib.h>
+#include <pwd.h>
+#include <ctype.h>
 
 int set_prompt(char *arg);
 char *get_prompt();

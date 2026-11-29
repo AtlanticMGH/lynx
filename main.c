@@ -1,8 +1,4 @@
 #include "shell_builtins.h"
-#include <stdlib.h>
-#include <pwd.h>
-#include <stdio.h>
-#include <ctype.h>
 
 
 void command_loop();

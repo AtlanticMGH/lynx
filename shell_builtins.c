@@ -1,5 +1,4 @@
 #include "shell_builtins.h"
-#include <stdlib.h>
 
 //builtin ideas:
 // change appearance: changes '> ' to what user inputs
