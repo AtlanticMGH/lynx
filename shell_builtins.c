@@ -59,7 +59,17 @@ int sh_chprmt(char **args){
       fprintf(stderr, "sh: expected argument to \"chprmt\"\n");
     } else {
         //printf("%s\n",args[1]);
-        set_prompt(args[1]);
+        if(writePrompt(args[1])!=0){
+            perror("sh");
+            return -1;
+        }
+        char tmpl[128];
+        if(getPromptConfig(tmpl, sizeof tmpl) != 0)
+            snprintf(tmpl, sizeof tmpl, "[\\u@\\d]$");
+
+        char *prompt = expandPrompt(tmpl);
+        set_prompt(prompt);
+        free(prompt);
     }
     return 1;
 }
@@ -74,6 +84,10 @@ int set_prompt(char *arg){
         return -1;
     }
 
+
+
+
+
     //copy memory from arg to tmp
     // set sh_prompt to tmp
     memcpy(tmp, arg, len);
@@ -83,4 +97,59 @@ int set_prompt(char *arg){
 
 char *get_prompt(){
     return sh_prompt;
+}
+
+int writePrompt(char *newPrompt){
+    char path[256];
+
+    char *home = getHomePath();
+    if(home == NULL) return -1;
+    snprintf(path, sizeof path, "%s/.config/lynx/config", home);
+
+    char tmpPath[256];
+
+    snprintf(tmpPath, sizeof tmpPath, "%s/.config/lynx/config", home);
+
+    FILE *in = fopen(path, "r");
+    if(!in){
+        perror("sh");
+        return -1;
+    }
+
+    FILE *out = fopen(tmpPath, "w");
+    if(!out){
+        perror("sh");
+        fclose(in);
+        return -1;
+    }
+
+    char buf[256];
+    snprintf(buf, sizeof buf, "prompt=\"%s\"\n", newPrompt);
+    fputs(buf, out);
+
+    char line[256];
+    while(fgets(line, sizeof line, in)){
+        while(fgets(line, sizeof line, in)){
+            if(strncmp(line, "prompt=", 7) == 0)
+                fputs("prompt=\"[\\u@\\d]# \"\n", out);
+            else
+                fputs(line, out);
+        }
+    }
+
+
+    fclose(in);
+    if(fclose(out) != 0){
+        perror("sh");
+        remove(tmpPath);
+        return -1;
+    }
+
+    //replace original file with temp file
+    if(rename(tmpPath, path) != 0){
+        perror("sh");
+        remove(tmpPath);
+        return -1;
+    }
+    return 0;
 }

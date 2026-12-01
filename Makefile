@@ -5,7 +5,7 @@ CC = gcc
 CFLAGS = -Wall -Wextra -std=gnu99
 
 #source files
-SRCS = main.c shell_builtins.c
+SRCS = main.c shell_builtins.c lynx_util.c
 
 all: $(TARGET)
 

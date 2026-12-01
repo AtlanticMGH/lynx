@@ -1,14 +1,7 @@
 #ifndef SH_BUILTINS_H
 #define SH_BUILTINS_H
 
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-#include <sys/wait.h>
-#include <stdbool.h>
-#include <stdlib.h>
-#include <pwd.h>
-#include <ctype.h>
+#include "lynx_util.h"
 
 int set_prompt(char *arg);
 char *get_prompt();
@@ -19,6 +12,9 @@ int sh_exit(char **args);
 int sh_chprmt(char **args);
 
 int sh_num_builtins(void);
+
+char *getHomePath();
+int writePrompt(char *newPrompt);
 
 extern char *builtin_str[];
 extern int (*builtin_func[])(char**);
