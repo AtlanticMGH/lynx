@@ -1,5 +1,6 @@
 #include "shell_builtins.h"
 
+
 void command_loop();
 char *sh_read_line();
 char **sh_split_line(char *line);
@@ -9,12 +10,22 @@ static char **push_token(char **tokens, int *count, int *bufsize, char *token);
 char **tokenizer(char *string);
 static bool is_delim(char c);
 
+
+
 void print_tokens(char **tokens);
 char **sh_split_line_experimental(char *line);
 
 int main(){
     //load config
+    //set_prompt("[test@arch]$");
 
+    char tmpl[128];
+    if(getPromptConfig(tmpl, sizeof tmpl) != 0)
+        snprintf(tmpl, sizeof tmpl, "[\\u@\\d]$");
+
+    char *prompt = expandPrompt(tmpl);
+    set_prompt(prompt);
+    free(prompt);
     //run command loop
     command_loop();
     //perform shutdown/cleanup
@@ -32,7 +43,7 @@ void command_loop(){
     int status;
 
     do{
-        printf("> ");
+        printf("%s ", get_prompt());
         //get user input
         //parse input
         //execute command

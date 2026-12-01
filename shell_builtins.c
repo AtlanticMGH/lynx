@@ -3,17 +3,21 @@
 //builtin ideas:
 // change appearance: changes '> ' to what user inputs
 
+static char *sh_prompt = NULL;
+
 //list of builtin commands followed by their functions
 char *builtin_str[] = {
     "cd",
     "help",
     "exit",
+    "chprmt"
 };
 
 int (*builtin_func[]) (char **) = {
     &sh_cd,
     &sh_help,
     &sh_exit,
+    &sh_chprmt,
 };
 
 int sh_num_builtins(){
@@ -48,4 +52,104 @@ int sh_help(char **args){
 int sh_exit(char **args)
 {
   return 0;
+}
+
+int sh_chprmt(char **args){
+    if (args[1] == NULL) {
+      fprintf(stderr, "sh: expected argument to \"chprmt\"\n");
+    } else {
+        //printf("%s\n",args[1]);
+        if(writePrompt(args[1])!=0){
+            perror("sh");
+            return -1;
+        }
+        char tmpl[128];
+        if(getPromptConfig(tmpl, sizeof tmpl) != 0)
+            snprintf(tmpl, sizeof tmpl, "[\\u@\\d]$");
+
+        char *prompt = expandPrompt(tmpl);
+        set_prompt(prompt);
+        free(prompt);
+    }
+    return 1;
+}
+
+int set_prompt(char *arg){
+    //get length of new prompt; +1 for '\0'
+    size_t len = strlen(arg)+1;
+    //change sh_prompt size to len and save in tmp
+    char *tmp = realloc(sh_prompt, len);
+    if(!tmp){
+        perror("sh");
+        return -1;
+    }
+
+
+
+
+
+    //copy memory from arg to tmp
+    // set sh_prompt to tmp
+    memcpy(tmp, arg, len);
+    sh_prompt = tmp;
+    return 1;
+}
+
+char *get_prompt(){
+    return sh_prompt;
+}
+
+int writePrompt(char *newPrompt){
+    char path[256];
+
+    char *home = getHomePath();
+    if(home == NULL) return -1;
+    snprintf(path, sizeof path, "%s/.config/lynx/config", home);
+
+    char tmpPath[256];
+
+    snprintf(tmpPath, sizeof tmpPath, "%s/.config/lynx/config", home);
+
+    FILE *in = fopen(path, "r");
+    if(!in){
+        perror("sh");
+        return -1;
+    }
+
+    FILE *out = fopen(tmpPath, "w");
+    if(!out){
+        perror("sh");
+        fclose(in);
+        return -1;
+    }
+
+    char buf[256];
+    snprintf(buf, sizeof buf, "prompt=\"%s\"\n", newPrompt);
+    fputs(buf, out);
+
+    char line[256];
+    while(fgets(line, sizeof line, in)){
+        while(fgets(line, sizeof line, in)){
+            if(strncmp(line, "prompt=", 7) == 0)
+                fputs("prompt=\"[\\u@\\d]# \"\n", out);
+            else
+                fputs(line, out);
+        }
+    }
+
+
+    fclose(in);
+    if(fclose(out) != 0){
+        perror("sh");
+        remove(tmpPath);
+        return -1;
+    }
+
+    //replace original file with temp file
+    if(rename(tmpPath, path) != 0){
+        perror("sh");
+        remove(tmpPath);
+        return -1;
+    }
+    return 0;
 }
