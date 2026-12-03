@@ -58,6 +58,23 @@ int sh_exit(char **args)
 int sh_chprmt(char **args){
     if (args[1] == NULL) {
       fprintf(stderr, "sh: expected argument to \"chprmt\"\n");
+    } else if(strcmp(args[1], "--help") == 0){
+        printf("chprmt:   chprmt changes the shell prompt lynx uses."
+               "\n          By default the prompt is saved at \"$HOME/.config/lynx/config\""
+               "\n          The config location may be changable in the future"
+               "\n          The options for the prompt are:"
+               "\n                  \\u: username of current user"
+               "\n                  \\d: distribution name if findable, otherwise \"linux\""
+               "\n                  \\w: current working directory"
+               "\n          Planned for the future:"
+               "\n                  \\A: current time"
+               "\n          Example usage:"
+               "\n                  chprmt \"[\\u@\\d \\w]$"
+               "\n          Options:"
+               "\n                  --help:"
+               "\n                          shows this message"
+               "\n"
+        );
     } else {
         //printf("%s\n",args[1]);
         if(writePrompt(args[1])!=0){
