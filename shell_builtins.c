@@ -33,6 +33,7 @@ int sh_cd(char **args)
     if (chdir(args[1]) != 0) {
       perror("sh");
     }
+    updatePrompt();
   }
   return 1;
 }
@@ -83,10 +84,6 @@ int set_prompt(char *arg){
         perror("sh");
         return -1;
     }
-
-
-
-
 
     //copy memory from arg to tmp
     // set sh_prompt to tmp
@@ -152,4 +149,14 @@ int writePrompt(char *newPrompt){
         return -1;
     }
     return 0;
+}
+
+void updatePrompt(){
+    char tmpl[128];
+    if(getPromptConfig(tmpl, sizeof tmpl) != 0)
+        snprintf(tmpl, sizeof tmpl, "[\\u@\\d]$");
+
+    char *prompt = expandPrompt(tmpl);
+    set_prompt(prompt);
+    free(prompt);
 }

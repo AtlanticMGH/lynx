@@ -1,5 +1,30 @@
 #include "lynx_util.h"
 
+char *getCurrDir(){
+    char *cwd = getcwd(NULL, 0);
+    char *lastToken;
+    char *savedToken;
+
+    if (cwd != NULL) {
+        char* token = strtok(cwd, "/");
+        while (token != NULL) {
+            lastToken = token;
+            token = strtok(NULL, "/");
+        }
+        if(lastToken != NULL){
+            savedToken = malloc(strlen(lastToken)+1);
+            if(savedToken != NULL)
+                strcpy(savedToken, lastToken);
+        }
+        free(cwd); // Must be freed!
+        return savedToken;
+
+    } else {
+        fprintf(stderr, "sh: get directory error\n");
+        exit(EXIT_FAILURE);
+    }
+}
+
 char *getHomePath(){
     char *home = getenv("HOME");
     if(!home){
@@ -99,6 +124,7 @@ char *expandPrompt(const char *tmpl){
             switch(*p){
                 case 'u': repl = getUserName();         break;
                 case 'd': repl = getDistributionName(); break;
+                case 'w': repl = getCurrDir();          break;
                 case '\\': repl = "\\";                 break;
 
                 default:

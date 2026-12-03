@@ -15,6 +15,7 @@ int sh_num_builtins(void);
 
 char *getHomePath();
 int writePrompt(char *newPrompt);
+void updatePrompt();
 
 extern char *builtin_str[];
 extern int (*builtin_func[])(char**);

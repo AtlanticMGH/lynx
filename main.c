@@ -1,5 +1,5 @@
+#include "lynx_util.h"
 #include "shell_builtins.h"
-
 
 void command_loop();
 char *sh_read_line();
@@ -10,12 +10,13 @@ static char **push_token(char **tokens, int *count, int *bufsize, char *token);
 char **tokenizer(char *string);
 static bool is_delim(char c);
 
-
-
 void print_tokens(char **tokens);
 char **sh_split_line_experimental(char *line);
 
 int main(){
+    //get pid for lynx
+    //const pid_t lynxPid = getpid();
+
     //load config
     //set_prompt("[test@arch]$");
 
@@ -26,6 +27,7 @@ int main(){
     char *prompt = expandPrompt(tmpl);
     set_prompt(prompt);
     free(prompt);
+
     //run command loop
     command_loop();
     //perform shutdown/cleanup
