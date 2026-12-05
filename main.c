@@ -1,7 +1,4 @@
-#include "lynx_util.h"
 #include "shell_builtins.h"
-#include <termios.h>
-#include <unistd.h>
 
 void command_loop();
 char *sh_read_line();
