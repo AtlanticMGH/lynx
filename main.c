@@ -1,5 +1,7 @@
 #include "lynx_util.h"
 #include "shell_builtins.h"
+#include <termios.h>
+#include <unistd.h>
 
 void command_loop();
 char *sh_read_line();
@@ -13,13 +15,18 @@ static bool is_delim(char c);
 void print_tokens(char **tokens);
 char **sh_split_line_experimental(char *line);
 
+Stack *backwardsStack;
+Stack *forwardsStack;
+
 int main(){
-    //get pid for lynx
-    //const pid_t lynxPid = getpid();
+
+    //create stacks for backwardsCmds and forwardsCmds
+    backwardsStack = createStack(128);
+    forwardsStack = createStack(128);
+
 
     //load config
     //set_prompt("[test@arch]$");
-
     char tmpl[128];
     if(getPromptConfig(tmpl, sizeof tmpl) != 0)
         snprintf(tmpl, sizeof tmpl, "[\\u@\\d]$");
@@ -51,7 +58,6 @@ void command_loop(){
         //execute command
         line = sh_read_line();
         args = tokenizer(line);
-        //print_tokens(args);
         status = sh_execute(args);
 
         free(line);
@@ -74,6 +80,13 @@ char *sh_read_line(void){
         exit(EXIT_FAILURE);
     }
 
+    //turn off canonical mode and echo while reading, orig is restored after the loop
+    struct termios orig, raw;
+    tcgetattr(STDIN_FILENO, &orig);
+    raw = orig;
+    raw.c_lflag &=  ~(ICANON | ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+    char tmp[1024];
     while(1){
         //read char
         c = getchar();
@@ -81,9 +94,50 @@ char *sh_read_line(void){
         //if EOF, replace with null character and return otherwise add char to string
         if(c == EOF || c == '\n'){
             buffer[position] = '\0';
-            return buffer;
+            putchar('\n');
+
+            //move everything from forwards back to backwards so the order is right
+            while(!isStackEmpty(forwardsStack)){
+                popStack(forwardsStack, tmp);
+                pushStack(backwardsStack, tmp);
+            }
+            //save the entered line, but not empty ones
+            if(buffer[0] != '\0')
+                pushStack(backwardsStack, buffer);
+
+            break;
+        } else if(c == 127 || c == '\b'){ //backspace, echo is off so we have to erase the char ourselves
+            if(position > 0){
+                position--;
+                printf("\b \b");
+                fflush(stdout);
+            }
+            continue;
+        } else if(c == 27){ //escape sequence, arrow keys send ESC [ A/B/C/D
+            int c1 = getchar();
+            int c2 = getchar();
+            //only up (A) and down (B) are handled, left/right are ignored
+            if(c1 == '[' && (c2 == 'A' || c2 == 'B')){
+                buffer[position] = '\0';
+                //up goes back in history, down goes forward
+                char *res = (c2 == 'A')
+                    ? commandBack(backwardsStack, forwardsStack, buffer)
+                    : commandForward(backwardsStack, forwardsStack, buffer);
+
+                //only redraw if the stack was not empty
+                if(res != buffer){
+                    strcpy(buffer, res);
+                    position = strlen(buffer);
+                    //go to line start, clear line, print prompt and new buffer
+                    printf("\r\033[K%s %s", get_prompt(), buffer);
+                    fflush(stdout);
+                }
+            }
+            continue;
         } else {
             buffer[position] = c;
+            putchar(c);
+            fflush(stdout);
         }
         position++;
 
@@ -97,6 +151,9 @@ char *sh_read_line(void){
             }
         }
     }
+    //restore terminal so child processes get a normal one
+    tcsetattr(STDIN_FILENO, TCSANOW, &orig);
+    return buffer;
 }
 
 

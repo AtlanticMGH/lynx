@@ -1,4 +1,7 @@
 #include "lynx_util.h"
+#include <stdlib.h>
+#include <termios.h>
+#include <unistd.h>
 
 char *getCurrDir(){
     char *cwd = getcwd(NULL, 0);
@@ -46,7 +49,7 @@ int getPromptConfig(char *out, size_t out_size){
     FILE *f = fopen(path, "r");
 
     if(!f){
-        // Datei fehlt: anlegen und danach erneut öffnen
+        // file doesnt exist: create and reopen
         if(createConfig() != 0)
             return -1;
         f = fopen(path, "r");
@@ -272,3 +275,84 @@ char *getDistributionName(){
     else
         return "linux";
 }
+
+
+//stack used for command scrolling
+
+Stack *createStack(int initCapacity){
+    Stack *s = malloc(sizeof(Stack)*initCapacity);
+    if(!s) return NULL;
+    //allocate commands array
+    s->commands = malloc(sizeof(stackEntry) * initCapacity);
+    //fallback
+    if (!s->commands) {
+        free(s);
+        return NULL;
+    }
+    s->top = 0;
+    s->capacity = initCapacity;
+    return s;
+}
+
+void destroyStack(Stack *s){
+    if(!s) return;
+    free(s->commands);
+    free(s);
+}
+
+int isStackEmpty(const Stack *s){
+    return s->top == 0;
+}
+
+int pushStack(Stack *s, const char *cmd){
+    //stack full? realloc with twice the size
+    if(s->top == s->capacity){
+        int newCap = s->capacity * 2;
+        stackEntry *tmp = realloc(s->commands, sizeof(stackEntry)*newCap);
+        if(!tmp) return -1;
+        s->commands = tmp;
+        s->capacity = newCap;
+    }
+    //copy command to top position of stack
+    strncpy(s->commands[s->top].command, cmd, 1024-1);
+    //append \0 as last byte
+    s->commands[s->top].command[1024-1] = '\0';
+    s->top++;
+    return 0;
+}
+
+int popStack(Stack *s, char *out){
+    if (isStackEmpty(s)) return -1;
+    s->top--;
+    strcpy(out, s->commands[s->top].command);
+    return 0;
+}
+
+//disable canonical mode
+static struct termios orig_termios;
+
+void disableRawMode(){
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig_termios);
+}
+
+void enableRawMode(){
+    if(tcgetattr(STDIN_FILENO, &orig_termios) == -1){
+        perror("tcgetattr");
+        exit(1);
+    }
+    atexit(disableRawMode);
+
+    struct termios raw = orig_termios;
+    //disable conanical mode and echo
+    raw.c_lflag &= ~(ICANON | ECHO);
+    //read() waits for at least 1 char
+    raw.c_cc[VMIN] = 1;
+    //no timeout
+    raw.c_cc[VTIME] = 0;
+
+    if(tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1){
+        perror("tcgetattr");
+        exit(1);
+    }
+}
+
