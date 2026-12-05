@@ -1,7 +1,5 @@
 #include "shell_builtins.h"
-
-//builtin ideas:
-// change appearance: changes '> ' to what user inputs
+#include "lynx_util.h"
 
 static char *sh_prompt = NULL;
 
@@ -176,4 +174,18 @@ void updatePrompt(){
     char *prompt = expandPrompt(tmpl);
     set_prompt(prompt);
     free(prompt);
+}
+
+char *commandBack(Stack *backwardsStack, Stack *forwardsStack, char *cmd){
+    static char out[1024];
+    if(popStack(backwardsStack, out) != 0) return cmd;
+    pushStack(forwardsStack, cmd);
+    return out;
+}
+
+char *commandForward(Stack *backwardsStack, Stack *forwardsStack, char *cmd){
+    static char out[1024];
+    if(popStack(forwardsStack, out) != 0) return cmd;
+    pushStack(backwardsStack, cmd);
+    return out;
 }

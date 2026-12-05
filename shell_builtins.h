@@ -17,6 +17,9 @@ char *getHomePath();
 int writePrompt(char *newPrompt);
 void updatePrompt();
 
+char *commandBack(Stack *backwardsStack, Stack *forwardsStack, char *cmd);
+char *commandForward(Stack *backwardsStack, Stack *forwardsStack, char *cmd);
+
 extern char *builtin_str[];
 extern int (*builtin_func[])(char**);
 
