@@ -1,16 +1,25 @@
 #include "shell_builtins.h"
 
 void command_loop();
+char **build_argv(t_token *tokens);
 char *sh_read_line();
 char **sh_split_line(char *line);
 int sh_launch(char **args);
 int sh_execute(char **args);
-static char **push_token(char **tokens, int *count, int *bufsize, char *token);
-char **tokenizer(char *string);
+static int get_operator(const char *p, t_toktype *type);
+static t_token *push_token(t_token *tokens, int *count, int *bufsize, t_toktype type, char *str);
+t_token *tokenizer(char *string);
 static bool is_delim(char c);
 
-void print_tokens(char **tokens);
-char **sh_split_line_experimental(char *line);
+t_command *parse(t_token *tokens);
+int execute_pipeline(t_command *first_command);
+void free_commands(t_command *command);
+static int count_tokens(t_token *tokens);
+static t_command *new_command(void);
+static char **new_args(int token_count);
+static void append_redirection(t_command *command, t_toktype type, char *target);
+static bool is_builtin(const char *name);
+static int apply_redirections(t_redirection *redirection);
 
 Stack *backwardsStack;
 Stack *forwardsStack;
@@ -45,8 +54,9 @@ int main(){
 void command_loop(){
     //loop until exit command is given
     char *line;
-    char **args;
-    int status;
+    t_token *tokens;
+    //start at 1, so an unclosed quote (tokens == NULL) doesnt end the shell
+    int status = 1;
 
     do{
         printf("%s ", get_prompt());
@@ -54,15 +64,22 @@ void command_loop(){
         //parse input
         //execute command
         line = sh_read_line();
-        args = tokenizer(line);
-        status = sh_execute(args);
+        tokens = tokenizer(line);
+
+        if(tokens){
+            //group tokens into commands and redirections
+            t_command *commands = parse(tokens);
+            if(commands){
+                //execute command or pipeline
+                status = execute_pipeline(commands);
+                free_commands(commands);
+            }
+        }
 
         free(line);
-        free(args);
+        free(tokens);
     } while(status);
 }
-
-
 
 #define RL_BUFSIZE 1024
 char *sh_read_line(void){
@@ -187,18 +204,14 @@ char **sh_split_line(char *line){
     return tokens;
 }
 
-void print_tokens(char **tokens){
-    for(int i = 0; tokens[i] != NULL; i++){
-        printf("tokens[%d] = \"%s\"\n", i, tokens[i]);
-    }
-}
-
-static char **push_token(char **tokens, int *count, int *bufsize, char *token){
-    tokens[(*count)++] = token;
+static t_token *push_token(t_token *tokens, int *count, int *bufsize, t_toktype type, char *str){
+    tokens[*count].type = type;
+    tokens[*count].str = str;
+    (*count)++;
 
     if(*count >= *bufsize){
         *bufsize += SH_TOK_BUFSIZE;
-        char **tmp = realloc(tokens, *bufsize * sizeof(char *));
+        t_token *tmp = realloc(tokens, *bufsize * sizeof(t_token));
         if(!tmp){
             fprintf(stderr, "sh: allocation error\n");
             exit(EXIT_FAILURE);
@@ -208,26 +221,48 @@ static char **push_token(char **tokens, int *count, int *bufsize, char *token){
     return tokens;
 }
 
-char **tokenizer(char *string){
+static int get_operator(const char *p, t_toktype *type){
+    if(p[0] == '>' && p[1] == '>') { *type = TOK_APPEND; return 2; }
+    if(p[0] == '<' && p[1] == '<') { *type = TOK_HEREDOC; return 2; }
+    if(p[0] == '>') { *type = TOK_REDIR_OUT; return 1; }
+    if(p[0] == '<') { *type = TOK_REDIR_IN; return 1; }
+    if(p[0] == '|') { *type = TOK_PIPE; return 1; }
+    return 0;
+}
+
+t_token *tokenizer(char *string){
     int bufsize = SH_TOK_BUFSIZE;
     int count = 0;
     bool in_quotes = false;
     char *token = NULL;
 
-    char **tokens = malloc(bufsize * sizeof(char *));
+    t_token *tokens = malloc(bufsize * sizeof(t_token));
     if(!tokens){
         fprintf(stderr, "sh: allocation error\n");
         exit(EXIT_FAILURE);
     }
 
     for(char *p = string; *p != '\0'; p++){
+        t_toktype op_type;
+        int op_len = in_quotes ? 0 : get_operator(p, &op_type);
+        if(op_len){
+            if(token){
+                *p = '\0';
+                tokens = push_token(tokens, &count, &bufsize, TOK_WORD, token);
+                token = NULL;
+            }
+            tokens = push_token(tokens, &count, &bufsize, op_type, NULL);
+            p += op_len-1;
+            continue;
+        }
+
         bool is_quote = (*p == '"');
         bool is_separator = in_quotes ? is_quote : (is_quote || is_delim(*p));
 
         if(is_separator){
             if(token){
                 *p = '\0';
-                tokens = push_token(tokens, &count, &bufsize, token);
+                tokens = push_token(tokens, &count, &bufsize, TOK_WORD, token);
                 token = NULL;
             }
 
@@ -249,10 +284,11 @@ char **tokenizer(char *string){
     }
 
     if(token){
-        tokens = push_token(tokens, &count, &bufsize, token);
+        tokens = push_token(tokens, &count, &bufsize, TOK_WORD, token);
     }
 
-    tokens[count] = NULL;
+    tokens[count].type = TOK_END;
+    tokens[count].str  = NULL;
     return tokens;
 }
 
@@ -299,4 +335,262 @@ int sh_execute(char **args){
         }
     }
     return sh_launch(args);
+}
+
+//parser for pipelining
+
+//counts tokens until TOK_END
+static int count_tokens(t_token *tokens){
+    int count = 0;
+    while(tokens[count].type != TOK_END)
+        count++;
+    return count;
+}
+
+//zeroed command, so args, redirections and next start as NULL
+static t_command *new_command(void){
+    t_command *command = calloc(1, sizeof(t_command));
+    if(!command){
+        fprintf(stderr, "sh: allocation error\n");
+        exit(EXIT_FAILURE);
+    }
+    return command;
+}
+
+//token_count is the upper bound for the words of one command; +1 for NULL
+static char **new_args(int token_count){
+    char **args = malloc((token_count + 1) * sizeof(char *));
+    if(!args){
+        fprintf(stderr, "sh: allocation error\n");
+        exit(EXIT_FAILURE);
+    }
+    return args;
+}
+
+//appends a redirection at the end of the list, so they are applied in the order they were typed
+static void append_redirection(t_command *command, t_toktype type, char *target){
+    t_redirection *redirection = calloc(1, sizeof(t_redirection));
+    if(!redirection){
+        fprintf(stderr, "sh: allocation error\n");
+        exit(EXIT_FAILURE);
+    }
+    redirection->type = type;
+    redirection->target = target;
+
+    //walk to the empty next pointer at the end of the list
+    t_redirection **next_slot = &command->redirections;
+    while(*next_slot)
+        next_slot = &(*next_slot)->next;
+    *next_slot = redirection;
+}
+
+t_command *parse(t_token *tokens){
+    int token_count = count_tokens(tokens);
+    t_command *first_command = new_command();
+    t_command *current_command = first_command;
+
+    char **args = new_args(token_count);
+    int arg_count = 0;
+
+    for(int i = 0; tokens[i].type != TOK_END; i++){
+        t_toktype token_type = tokens[i].type;
+
+        if(token_type == TOK_WORD){
+            //normal word, belongs to the current command
+            args[arg_count++] = tokens[i].str;
+        }
+        else if(token_type == TOK_PIPE){
+            //a pipe needs something in front of it: a word or at least a redirection
+            bool has_redirection = (current_command->redirections != NULL);
+            if(arg_count == 0 && !has_redirection){
+                fprintf(stderr, "sh: syntax error near '|'\n");
+                free(args);
+                free_commands(first_command);
+                return NULL;
+            }
+            //finish current command and start the next one
+            args[arg_count] = NULL;
+            current_command->args = args;
+
+            args = new_args(token_count);
+            arg_count = 0;
+            current_command->next = new_command();
+            current_command = current_command->next;
+        }
+        else{   //<, >, >>, <<
+            //the next token must be the file name
+            if(tokens[i + 1].type != TOK_WORD){
+                fprintf(stderr, "sh: syntax error: expected file after redirection\n");
+                free(args);
+                free_commands(first_command);
+                return NULL;
+            }
+            append_redirection(current_command, token_type, tokens[i + 1].str);
+            //skip the file name, it is not an argument
+            i++;
+        }
+    }
+
+    //line ended after a pipe, e.g. "ls |"
+    bool ends_with_pipe = (arg_count == 0
+                           && current_command->redirections == NULL
+                           && current_command != first_command);
+    if(ends_with_pipe){
+        fprintf(stderr, "sh: syntax error: unexpected end after '|'\n");
+        free(args);
+        free_commands(first_command);
+        return NULL;
+    }
+
+    //finish the last command
+    args[arg_count] = NULL;
+    current_command->args = args;
+    return first_command;
+}
+
+void free_commands(t_command *command){
+    while(command){
+        t_command *next_command = command->next;
+
+        //free the redirection list of this command
+        t_redirection *redirection = command->redirections;
+        while(redirection){
+            t_redirection *next_redirection = redirection->next;
+            free(redirection);
+            redirection = next_redirection;
+        }
+        //only free the array, the strings belong to line
+        free(command->args);
+        free(command);
+        command = next_command;
+    }
+}
+
+//executor for pipelining
+
+static bool is_builtin(const char *name){
+    for(int i = 0; i < sh_num_builtins(); i++){
+        if(strcmp(name, builtin_str[i]) == 0)
+            return true;
+    }
+    return false;
+}
+
+//opens the files and replaces stdin/stdout, only called in the child process
+static int apply_redirections(t_redirection *redirection){
+    for(; redirection; redirection = redirection->next){
+        int file_fd;
+        //everything except < writes to stdout
+        int target_fd = STDOUT_FILENO;
+
+        if(redirection->type == TOK_REDIR_IN){
+            file_fd = open(redirection->target, O_RDONLY);
+            target_fd = STDIN_FILENO;
+        }
+        else if(redirection->type == TOK_REDIR_OUT)
+            //> overwrites the file
+            file_fd = open(redirection->target, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        else if(redirection->type == TOK_APPEND)
+            //>> appends to the file
+            file_fd = open(redirection->target, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        else
+            continue;   //heredoc comes later
+
+        if(file_fd < 0){
+            perror(redirection->target);
+            return -1;
+        }
+        //stdin/stdout now point to the file, the original fd is not needed anymore
+        dup2(file_fd, target_fd);
+        close(file_fd);
+    }
+    return 0;
+}
+
+int execute_pipeline(t_command *first_command){
+    bool is_single_command = !first_command->next && !first_command->redirections;
+
+    if(is_single_command){
+        //empty command was entered
+        if(!first_command->args[0])
+            return 1;
+        //builtins have to run in the parent, otherwise cd/exit/chprmt would have no effect on the shell
+        if(is_builtin(first_command->args[0]))
+            return sh_execute(first_command->args);
+    }
+
+    //read end of the previous pipe, -1 for the first command
+    int previous_read_fd = -1;
+
+    for(t_command *command = first_command; command; command = command->next){
+        int pipe_fds[2] = {-1, -1};
+        bool has_next = (command->next != NULL);
+
+        //only create a pipe when another command follows
+        if(has_next && pipe(pipe_fds) < 0){
+            perror("sh");
+            break;
+        }
+
+        pid_t pid = fork();
+        if(pid < 0){
+            //error forking
+            perror("sh");
+            break;
+        }
+        if(pid == 0){
+            //child process
+            //read from the previous command
+            if(previous_read_fd != -1){
+                dup2(previous_read_fd, STDIN_FILENO);
+                close(previous_read_fd);
+            }
+            //write into the pipe to the next command, close both ends afterwards
+            //otherwise the reader never gets EOF
+            if(has_next){
+                dup2(pipe_fds[1], STDOUT_FILENO);
+                close(pipe_fds[0]);
+                close(pipe_fds[1]);
+            }
+            //files win over pipes, e.g. "ls > file | wc" writes into file
+            if(apply_redirections(command->redirections) < 0)
+                _exit(1);
+            //only redirections, nothing to run
+            if(!command->args[0])
+                _exit(0);
+
+            //builtin inside a pipeline runs in the child
+            for(int i = 0; i < sh_num_builtins(); i++){
+                if(strcmp(command->args[0], builtin_str[i]) == 0){
+                    builtin_func[i](command->args);
+                    //_exit does not flush stdio, without this the output is lost in a pipe
+                    fflush(stdout);
+                    _exit(0);
+                }
+            }
+
+            execvp(command->args[0], command->args);
+            //only reached if exec failed
+            perror(command->args[0]);
+            _exit(127);
+        }
+
+        //parent process
+        //the child has its own copy, so close ours
+        if(previous_read_fd != -1)
+            close(previous_read_fd);
+        if(has_next){
+            close(pipe_fds[1]);
+            //next command reads from here
+            previous_read_fd = pipe_fds[0];
+        }
+    }
+
+    //loop was left early with break, dont leak the fd
+    if(previous_read_fd != -1)
+        close(previous_read_fd);
+
+    //wait for all children
+    while(wait(NULL) > 0);
+    return 1;
 }
