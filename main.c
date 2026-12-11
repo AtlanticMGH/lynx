@@ -21,6 +21,8 @@ static void append_redirection(t_command *command, t_toktype type, char *target)
 static bool is_builtin(const char *name);
 static int apply_redirections(t_redirection *redirection);
 
+void redraw(char *buffer, int position);
+
 Stack *backwardsStack;
 Stack *forwardsStack;
 
@@ -84,8 +86,9 @@ void command_loop(){
 #define RL_BUFSIZE 1024
 char *sh_read_line(void){
     int bufsize = RL_BUFSIZE;
-    int position = 0;
-    char *buffer = malloc(sizeof(char)*bufsize);
+    int position = 0; //cursor
+    int length = 0;
+    char *buffer = malloc(bufsize);
     //int for checking for EOF
     int c;
 
@@ -93,6 +96,8 @@ char *sh_read_line(void){
         fprintf(stderr, "sh: allocation error\n");
         exit(EXIT_FAILURE);
     }
+    //without: buffer[0] contains trash
+    buffer[0] = '\0';
 
     //turn off canonical mode and echo while reading, orig is restored after the loop
     struct termios orig, raw;
@@ -105,9 +110,9 @@ char *sh_read_line(void){
         //read char
         c = getchar();
 
-        //if EOF, replace with null character and return otherwise add char to string
+        //if EOF, terminate the string, finish the line and save it to history
         if(c == EOF || c == '\n'){
-            buffer[position] = '\0';
+            buffer[length] = '\0';
             putchar('\n');
 
             //move everything from forwards back to backwards so the order is right
@@ -122,17 +127,19 @@ char *sh_read_line(void){
             break;
         } else if(c == 127 || c == '\b'){ //backspace, echo is off so we have to erase the char ourselves
             if(position > 0){
+                //if cursor is in the middle and one char is deleted the rest of the line has to move left
+                memmove(buffer+position-1, buffer+position, length-position+1);
                 position--;
-                printf("\b \b");
-                fflush(stdout);
+                length--;
+                redraw(buffer, position);
             }
             continue;
         } else if(c == 27){ //escape sequence, arrow keys send ESC [ A/B/C/D
             int c1 = getchar();
             int c2 = getchar();
-            //only up (A) and down (B) are handled, left/right are ignored
+            //only up and down are handled
             if(c1 == '[' && (c2 == 'A' || c2 == 'B')){
-                buffer[position] = '\0';
+                buffer[length] = '\0';
                 //up goes back in history, down goes forward
                 char *res = (c2 == 'A')
                     ? commandBack(backwardsStack, forwardsStack, buffer)
@@ -140,29 +147,44 @@ char *sh_read_line(void){
 
                 //only redraw if the stack was not empty
                 if(res != buffer){
+                    int newlen = strlen(res);
+                    if(newlen>=bufsize){
+                        //if earlier line longer than bufsize, make bufsize bigger
+                        while(newlen >= bufsize) bufsize += RL_BUFSIZE;
+                        char *nb = realloc(buffer, bufsize);
+                        if(!nb){
+                            fprintf(stderr, "sh: allocation error\n");
+                            exit(EXIT_FAILURE);
+                        }
+                        buffer = nb;
+                    }
                     strcpy(buffer, res);
-                    position = strlen(buffer);
-                    //go to line start, clear line, print prompt and new buffer
-                    printf("\r\033[K%s %s", get_prompt(), buffer);
-                    fflush(stdout);
+                    length = position = newlen;
+                    redraw(buffer, position);
                 }
+            } else if (c1 == '[' && (c2 == 'C' || c2 == 'D')) { //arrow keys left/right
+                if (c2 == 'C' && position < length) position++;
+                if (c2 == 'D' && position > 0) position--;
+                redraw(buffer, position);
             }
             continue;
         } else {
-            buffer[position] = c;
-            putchar(c);
-            fflush(stdout);
-        }
-        position++;
-
-        //if buffer is exceeded, reallocate
-        if(position>=bufsize){
-            bufsize += RL_BUFSIZE;
-            buffer = realloc(buffer, bufsize);
-            if(!buffer){
-                fprintf(stderr, "sh: allocation error\n");
-                exit(EXIT_FAILURE);
+            //if new char and \0 dont fit in bufsize make bufsize bigger
+            if(length+2>bufsize){
+                bufsize += RL_BUFSIZE;
+                char *nb = realloc(buffer, bufsize);
+                if(!nb){
+                    fprintf(stderr, "sh: allocation error\n");
+                    exit(EXIT_FAILURE);
+                }
+                buffer = nb;
             }
+            //if cursor is in the middle and a char is entered the rest of the line has to move right
+            memmove(buffer + position + 1, buffer + position, length - position + 1);
+            buffer[position] = c;
+            position++;
+            length++;
+            redraw(buffer, position);
         }
     }
     //restore terminal so child processes get a normal one
@@ -593,4 +615,12 @@ int execute_pipeline(t_command *first_command){
     //wait for all children
     while(wait(NULL) > 0);
     return 1;
+}
+
+void redraw(char *buffer, int position){
+    printf("\r\033[K%s %s", get_prompt(), buffer);
+    int len = strlen(buffer);
+    if(len - position > 0)
+        printf("\033[%dD", len - position);
+    fflush(stdout);
 }
